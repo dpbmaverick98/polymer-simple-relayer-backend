@@ -8,6 +8,7 @@
     "start": "bun run src/main.ts",
     "build": "bun build src/main.ts --outdir ./dist --target bun",
     "test": "bun test",
+    "test:tron": "bun run src/scripts/testTronConnection.ts",
     "db:init": "bun run src/scripts/initDatabase.ts",
     "db:clear": "rm -f relayer.db && echo 'Database cleared'",
     "db:view": "sqlite3 -header -column relayer.db \"select id, status, source_chain, dest_chain, source_tx_hash, dest_tx_hash, retry_count, mapping_name, (strftime('%s', completed_at) - strftime('%s', created_at)) as 'time_taken_s' from jobs;\""
@@ -17,7 +18,8 @@
   "license": "MIT",
   "dependencies": {
     "ethers": "^6.8.0",
-    "axios": "^1.6.0"
+    "axios": "^1.6.0",
+    "tronweb": "^5.3.2"
   },
   "devDependencies": {
     "@types/node": "^20.0.0",

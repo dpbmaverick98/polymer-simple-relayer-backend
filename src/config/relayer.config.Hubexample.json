@@ -1,0 +1,198 @@
+{
+  "chains": {
+    "baseSepolia": {
+      "chainId": 84532,
+      "rpc": "${BASE_SEPOLIA_RPC:https://sepolia.base.org}",
+      "privateKey": "${PRIVATE_KEY}",
+      "pollingInterval": 2000,
+      "blockConfirmations": 1,
+      "gasMultiplier": 1.1
+    },
+    "arbitrumSepolia": {
+      "chainId": 421614,
+      "rpc": "${ARBITRUM_SEPOLIA_RPC:https://sepolia-rollup.arbitrum.io/rpc}",
+      "privateKey": "${PRIVATE_KEY}",
+      "pollingInterval": 1000,
+      "blockConfirmations": 1,
+      "gasMultiplier": 1.0
+    },
+    "optimismSepolia": {
+      "chainId": 11155420,
+      "rpc": "${OPTIMISM_SEPOLIA_RPC:https://sepolia.optimism.io}",
+      "privateKey": "${PRIVATE_KEY}",
+      "pollingInterval": 1000,
+      "blockConfirmations": 1,
+      "gasMultiplier": 1.0
+    },
+    "scrollSepolia": {
+      "chainId": 534351,
+      "rpc": "${SCROLL_SEPOLIA_RPC_URL:https://sepolia.scroll.io/rpc}",
+      "privateKey": "${PRIVATE_KEY}",
+      "pollingInterval": 1000,
+      "blockConfirmations": 1,
+      "gasMultiplier": 1.0
+    }
+  },
+
+  "contracts": {
+    "HubContract": {
+      "arbitrumSepolia": {
+        "address": "${HUB_ADDRESS}",
+        "type": "both",
+        "abi": "./abis/Hub.json"
+      }
+    },
+    "SpokeContract": {
+      "baseSepolia": {
+        "address": "${BASE_SPOKE_ADDRESS}",
+        "type": "both",
+        "abi": "./abis/Spoke.json"
+      },
+      "optimismSepolia": {
+        "address": "${OP_SPOKE_ADDRESS}",
+        "type": "both",
+        "abi": "./abis/Spoke.json"
+      },
+      "scrollSepolia": {
+        "address": "${SCROLL_SPOKE_ADDRESS}",
+        "type": "both",
+        "abi": "./abis/Spoke.json"
+      }
+    },
+    "PoolSpokeContract": {
+      "baseSepolia": {
+        "address": "${BASE_TOKENPOOL}",
+        "type": "both",
+        "abi": "./abis/TokenPool.json"
+      },
+      "optimismSepolia": {
+        "address": "${OP_TOKENPOOL}",
+        "type": "both",
+        "abi": "./abis/TokenPool.json"
+      },
+      "scrollSepolia": {
+        "address": "${SCROLL_TOKENPOOL}",
+        "type": "both",
+        "abi": "./abis/TokenPool.json"
+      }
+    }
+  },
+
+  "eventMappings": [
+    {
+      "name": "SpokeToHubTransfer",
+      "sourceEvent": {
+        "contractName": "SpokeContract",
+        "eventName": "CallTransferDetails",
+        "eventSignature": "CallTransferDetails(uint32 indexed hubChainId, address indexed hubAddress, bytes message)"
+      },
+      "destinationCall": {
+        "contractName": "HubContract",
+        "methodName": "messageFromSpoke",
+        "methodSignature": "messageFromSpoke(bytes proof)"
+      },
+      "destinationResolver": "resolveToHub",
+      "proofRequired": true,
+      "enabled": true
+    },
+    {
+      "name": "HubToSpokeTransfer",
+      "sourceEvent": {
+        "contractName": "HubContract",
+        "eventName": "CallBridgeExtraTokens",
+        "eventSignature": "CallBridgeExtraTokens(uint32 indexed spokeChainID, address indexed spokeAddress, bytes message)"
+      },
+      "destinationCall": {
+        "contractName": "SpokeContract",
+        "methodName": "messageFromHub",
+        "methodSignature": "messageFromHub(bytes proof)"
+      },
+      "destinationResolver": "resolveToSpoke",
+      "proofRequired": true,
+      "enabled": true
+    },
+    {
+      "name": "SpokeToDestinationPool",
+      "sourceEvent": {
+        "contractName": "SpokeContract",
+        "eventName": "CallBridgeExtraTokens",
+        "eventSignature": "CallBridgeExtraTokens(uint32 indexed destinationSpokeId, address indexed destinationPoolAddr, bytes message)"
+      },
+      "destinationCall": {
+        "contractName": "PoolSpokeContract",
+        "methodName": "messageFromSourceSpoke",
+        "methodSignature": "messageFromSourceSpoke(bytes proof)"
+      },
+      "destinationResolver": "resolveToPoolSpoke",
+      "proofRequired": true,
+      "enabled": true
+    },
+    {
+      "name": "SpokeToSpokeTransfer",
+      "sourceEvent": {
+        "contractName": "SpokeContract",
+        "eventName": "CallSettlement",
+        "eventSignature": "CallSettlement(uint32 indexed destinationSpokeId, address indexed destinationSpokeAddr, bytes message)"
+      },
+      "destinationCall": {
+        "contractName": "SpokeContract",
+        "methodName": "messageFromSourceSpoke",
+        "methodSignature": "messageFromSourceSpoke(bytes proof)"
+      },
+      "destinationResolver": "resolveToSpokeToSpoke",
+      "proofRequired": true,
+      "enabled": true
+    }
+  ],
+
+  "destinationResolvers": {
+    "resolveToHub": {
+      "type": "static",
+      "destinations": ["arbitrumSepolia"]
+    },
+    "resolveToSpoke": {
+      "type": "eventParameter",
+      "parameterName": "spokeChainID",
+      "mapping": {
+        "84532": "baseSepolia",
+        "11155420": "optimismSepolia",
+        "534351": "scrollSepolia"
+      }
+    },
+    "resolveToPoolSpoke": {
+      "type": "eventParameter",
+      "parameterName": "destinationSpokeId",
+      "mapping": {
+        "84532": "baseSepolia",
+        "11155420": "optimismSepolia",
+        "534351": "scrollSepolia"
+      }
+    },
+    "resolveToSpokeToSpoke": {
+      "type": "eventParameter",
+      "parameterName": "destinationSpokeId",
+      "mapping": {
+        "84532": "baseSepolia",
+        "11155420": "optimismSepolia",
+        "534351": "scrollSepolia"
+      }
+    }
+  },
+
+  "proofApi": {
+    "baseUrl": "https://proof.testnet.polymer.zone",
+    "timeout": 30000,
+    "retryAttempts": 3,
+    "apiKey": "${POLYMER_API_KEY}"
+  },
+
+  "database": {
+    "path": "./relayer.db"
+  },
+
+  "logging": {
+    "level": "info",
+    "enableFileLogging": true,
+    "logPath": "./logs"
+  }
+}

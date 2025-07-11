@@ -1,5 +1,5 @@
 import { readFileSync } from 'fs';
-import type { RelayerConfig } from '../types/index.js';
+import type { RelayerConfig, TronChainConfig, EthereumChainConfig } from '../types/index.js';
 import { logger } from './logger.js';
 
 /**
@@ -53,24 +53,41 @@ function substituteEnvironmentVariables(content: string): string {
 }
 
 /**
- * Process private keys with the same logic as Hardhat config
+ * Process private keys for both Ethereum and TRON chains
  */
 function processPrivateKeys(config: RelayerConfig): void {
-  const PRIVATE_KEY = process.env.PRIVATE_KEY
+  const ETH_PRIVATE_KEY = process.env.PRIVATE_KEY
     ? process.env.PRIVATE_KEY.startsWith('0x') 
       ? process.env.PRIVATE_KEY 
       : `0x${process.env.PRIVATE_KEY}`
     : "0000000000000000000000000000000000000000000000000000000000000000";
 
-  // Replace ${PRIVATE_KEY} placeholder with processed private key
+  const TRON_PRIVATE_KEY = process.env.TRON_PRIVATE_KEY || 
+    (process.env.PRIVATE_KEY ? process.env.PRIVATE_KEY.replace('0x', '') : '')
+    || "0000000000000000000000000000000000000000000000000000000000000000";
+
+  // Replace placeholders with processed private keys
   Object.values(config.chains).forEach(chainConfig => {
     if (chainConfig.privateKey === '${PRIVATE_KEY}' || chainConfig.privateKey === '') {
-      chainConfig.privateKey = PRIVATE_KEY;
+      if (chainConfig.type === 'tron') {
+        chainConfig.privateKey = TRON_PRIVATE_KEY;
+      } else {
+        chainConfig.privateKey = ETH_PRIVATE_KEY;
+      }
+    } else if (chainConfig.privateKey === '${TRON_PRIVATE_KEY}') {
+      chainConfig.privateKey = TRON_PRIVATE_KEY;
     }
   });
   
-  if (PRIVATE_KEY === "0000000000000000000000000000000000000000000000000000000000000000") {
-    logger.warn('Using default private key - set PRIVATE_KEY environment variable for production');
+  if (ETH_PRIVATE_KEY === "0000000000000000000000000000000000000000000000000000000000000000") {
+    logger.warn('Using default Ethereum private key - set PRIVATE_KEY environment variable for production');
+  }
+  
+  if (TRON_PRIVATE_KEY === "0000000000000000000000000000000000000000000000000000000000000000") {
+    const hasTronChains = Object.values(config.chains).some(chain => chain.type === 'tron');
+    if (hasTronChains) {
+      logger.warn('Using default TRON private key - set TRON_PRIVATE_KEY environment variable for production');
+    }
   }
 }
 
@@ -82,14 +99,68 @@ export function validateConfig(config: RelayerConfig): string[] {
   
   // Validate chains have required fields
   Object.entries(config.chains).forEach(([chainName, chainConfig]) => {
+    // Common validation
     if (!chainConfig.rpc) {
       errors.push(`Chain ${chainName}: RPC URL is required`);
     }
-    if (!chainConfig.privateKey || chainConfig.privateKey === "0000000000000000000000000000000000000000000000000000000000000000") {
-      errors.push(`Chain ${chainName}: Valid private key is required`);
-    }
     if (!chainConfig.chainId) {
       errors.push(`Chain ${chainName}: Chain ID is required`);
+    }
+    
+    // Chain-specific validation
+    if (chainConfig.type === 'tron') {
+      // TRON-specific validation
+      const tronConfig = chainConfig as TronChainConfig;
+      
+      if (!tronConfig.privateKey || tronConfig.privateKey === "0000000000000000000000000000000000000000000000000000000000000000") {
+        errors.push(`Chain ${chainName}: Valid TRON private key is required`);
+      } else if (tronConfig.privateKey.startsWith('0x')) {
+        errors.push(`Chain ${chainName}: TRON private key should not start with 0x`);
+      } else if (!/^[0-9a-fA-F]{64}$/.test(tronConfig.privateKey)) {
+        errors.push(`Chain ${chainName}: TRON private key must be 64 hex characters`);
+      }
+      
+      if (tronConfig.energyPrice !== undefined && tronConfig.energyPrice < 1) {
+        errors.push(`Chain ${chainName}: TRON energy price must be >= 1 SUN`);
+      }
+      
+      if (tronConfig.defaultEnergy !== undefined && tronConfig.defaultEnergy < 1000) {
+        errors.push(`Chain ${chainName}: TRON default energy must be >= 1000`);
+      }
+      
+      if (tronConfig.defaultBandwidth !== undefined && tronConfig.defaultBandwidth < 100) {
+        errors.push(`Chain ${chainName}: TRON default bandwidth must be >= 100`);
+      }
+      
+      // Validate TRON chain IDs
+      const validTronChainIds = [728126428, 2494104990, 1001]; // mainnet, shasta, nile
+      if (!validTronChainIds.includes(tronConfig.chainId)) {
+        logger.warn(`Chain ${chainName}: Unrecognized TRON chain ID ${tronConfig.chainId}`);
+      }
+    } else {
+      // Ethereum/EVM-specific validation
+      const ethConfig = chainConfig as EthereumChainConfig;
+      
+      if (!ethConfig.privateKey || ethConfig.privateKey === "0000000000000000000000000000000000000000000000000000000000000000") {
+        errors.push(`Chain ${chainName}: Valid Ethereum private key is required`);
+      } else if (!ethConfig.privateKey.startsWith('0x')) {
+        errors.push(`Chain ${chainName}: Ethereum private key should start with 0x`);
+      } else if (!/^0x[0-9a-fA-F]{64}$/.test(ethConfig.privateKey)) {
+        errors.push(`Chain ${chainName}: Ethereum private key must be 0x followed by 64 hex characters`);
+      }
+      
+      if (ethConfig.gasMultiplier !== undefined && ethConfig.gasMultiplier <= 0) {
+        errors.push(`Chain ${chainName}: Gas multiplier must be > 0`);
+      }
+    }
+    
+    // Common validation for all chain types
+    if (chainConfig.pollingInterval < 1000) {
+      errors.push(`Chain ${chainName}: Polling interval must be >= 1000ms`);
+    }
+    
+    if (chainConfig.blockConfirmations < 0) {
+      errors.push(`Chain ${chainName}: Block confirmations must be >= 0`);
     }
   });
   

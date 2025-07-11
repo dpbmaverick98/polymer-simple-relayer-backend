@@ -2,7 +2,9 @@ import type { RelayerConfig } from './types/index.js';
 import { loadConfig, validateConfig } from './utils/configLoader.js';
 import { DatabaseService } from './services/DatabaseService.js';
 import { ExecutorService } from './services/ExecutorService.js';
+import { ExecutorServiceFactory } from './services/ExecutorServiceFactory.js';
 import { ChainListener } from './listeners/ChainListener.js';
+import { TronChainListener } from './listeners/TronChainListener.js';
 import { JobQueue } from './queue/JobQueue.js';
 import { DestinationResolverService } from './services/DestinationResolver.js';
 import { logger } from './utils/logger.js';
@@ -12,8 +14,8 @@ import { ProofService } from './services/ProofService.js';
 class RelayerApp {
   private config: RelayerConfig;
   private db: DatabaseService;
-  private listeners: ChainListener[] = [];
-  private executorServices: Map<string, ExecutorService> = new Map();
+  private listeners: (ChainListener | TronChainListener)[] = [];
+  private executorServices: Map<string, ExecutorService | import('./services/ExecutorServiceTron.js').ExecutionServiceTron> = new Map();
   private destinationResolver!: DestinationResolverService;
   private proofService!: ProofService;
   private jobQueue!: JobQueue;
@@ -31,7 +33,7 @@ class RelayerApp {
     this.setupProofService();
     this.jobQueue = new JobQueue(
         this.db, 
-        this.executorServices, 
+        this.executorServices as Map<string, ExecutorService>, 
         this.config.proofApi, 
         this.config.chains
     );
@@ -69,9 +71,15 @@ class RelayerApp {
     logger.info('Setting up executor services');
     
     Object.entries(this.config.chains).forEach(([chainName, chainConfig]) => {
-      const executor = new ExecutorService(chainName, chainConfig);
+      // Use factory to create appropriate executor service
+      const executor = ExecutorServiceFactory.create(chainName, chainConfig);
       this.executorServices.set(chainName, executor);
-      logger.debug(`Executor service created for ${chainName}`);
+      
+      const chainType = ExecutorServiceFactory.getChainType(chainConfig);
+      logger.debug(`Executor service created for ${chainName}`, {
+        chainType,
+        chainId: chainConfig.chainId
+      });
     });
   }
 
@@ -98,15 +106,31 @@ class RelayerApp {
       });
       
       if (hasSourceContracts && hasActiveMappings) {
-        const listener = new ChainListener(
-          chainName,
-          chainConfig,
-          this.config.contracts,
-          this.config.eventMappings,
-          this.db,
-          this.jobQueue,
-          this.destinationResolver
-        );
+        let listener: ChainListener | TronChainListener;
+        
+        // Create appropriate listener based on chain type
+        if (chainConfig.type === 'tron') {
+          listener = new TronChainListener(
+            chainName,
+            chainConfig,
+            this.config.contracts,
+            this.config.eventMappings,
+            this.db,
+            this.jobQueue,
+            this.destinationResolver
+          );
+        } else {
+          listener = new ChainListener(
+            chainName,
+            chainConfig,
+            this.config.contracts,
+            this.config.eventMappings,
+            this.db,
+            this.jobQueue,
+            this.destinationResolver
+          );
+        }
+        
         this.listeners.push(listener);
         
         const activeMappingCount = this.config.eventMappings.filter(mapping => {
@@ -115,12 +139,14 @@ class RelayerApp {
           return mapping.enabled && deployment && (deployment.type === 'source' || deployment.type === 'both');
         }).length;
         
-        logger.debug(`Listener created for ${chainName}`, {
+        const chainType = ExecutorServiceFactory.getChainType(chainConfig);
+        logger.debug(`${chainType} listener created for ${chainName}`, {
           contracts: Object.keys(this.config.contracts).filter(name => {
             const deployment = this.config.contracts[name][chainName];
             return deployment && (deployment.type === 'source' || deployment.type === 'both');
           }).length,
-          activeMappings: activeMappingCount
+          activeMappings: activeMappingCount,
+          chainType
         });
       } else {
         logger.debug(`No listener needed for ${chainName} (no source contracts or active mappings)`);

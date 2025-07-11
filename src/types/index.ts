@@ -10,6 +10,26 @@ export interface ChainConfig {
   maxPriorityFeePerGas?: string;
 }
 
+// TRON-specific configuration interface
+export interface TronChainConfig extends ChainConfig {
+  type: 'tron';
+  solidityNode?: string;
+  eventServer?: string;
+  energyPrice?: number;
+  defaultBandwidth?: number;
+  defaultEnergy?: number;
+  feeMultiplier?: number;
+  network?: 'mainnet' | 'shasta' | 'nile';
+}
+
+// Ethereum/EVM-specific configuration interface
+export interface EthereumChainConfig extends ChainConfig {
+  type?: 'ethereum' | 'evm';
+}
+
+// Union type for all chain configurations
+export type ChainConfigUnion = EthereumChainConfig | TronChainConfig;
+
 export interface ContractDeployment {
   address: string;
   type: 'source' | 'destination' | 'both';
@@ -46,7 +66,7 @@ export interface DestinationResolver {
 }
 
 export interface RelayerConfig {
-  chains: Record<string, ChainConfig>;
+  chains: Record<string, ChainConfigUnion>;
   contracts: Record<string, Record<string, ContractDeployment>>;
   eventMappings: EventMapping[];
   destinationResolvers: Record<string, DestinationResolver>;
@@ -114,6 +134,13 @@ export interface ExecutionParams {
   eventData: any;
   proofData?: any;
   gasLimit?: string;
+}
+
+// TRON-specific execution parameters
+export interface TronExecutionParams extends ExecutionParams {
+  value?: string; // TRX amount in SUN
+  feeLimit?: number;
+  energyLimit?: number;
 }
 
 // Legacy interfaces for backward compatibility
