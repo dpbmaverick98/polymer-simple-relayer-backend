@@ -89,23 +89,7 @@ export interface Job {
   mapping_name: string; // Track which mapping created this job
 }
 
-export type JobStatus = 'pending' | 'proof_requested' | 'proof_ready' | 'executing' | 'completed' | 'failed';
-
-export interface ProofRequest {
-  txHash: string;
-  chain: string;
-  blockNumber: number;
-  eventIndex: number;
-}
-
-export interface ProofResponse {
-  proof: string;
-  blockHash: string;
-  blockNumber: number;
-  transactionIndex: number;
-  valid: boolean;
-  metadata?: any;
-}
+export type JobStatus = 'pending' | 'proof_ready' | 'executing' | 'completed' | 'failed';
 
 export interface ExecutionParams {
   contractAddress: string;

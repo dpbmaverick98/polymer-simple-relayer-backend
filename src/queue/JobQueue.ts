@@ -1,9 +1,9 @@
 import type { Job, JobStatus, RelayerConfig } from '../types/index.js';
 import { DatabaseService } from '../services/DatabaseService.js';
-import { ProofService } from '../services/ProofService.js';
 import { ExecutorService } from '../services/ExecutorService.js';
 import { logger } from '../utils/logger.js';
 import { metrics, measureTime } from '../utils/metrics.js';
+import { ExecutionAPIService } from '../services/ExecutionApiService.js';
 
 type JobProcessor = (job: Job) => Promise<void>;
 
@@ -12,7 +12,7 @@ export class JobQueue {
   private processing: boolean = false;
   private processors: Map<JobStatus, JobProcessor> = new Map();
   private processingInterval?: any;
-  private proofService: ProofService;
+  private executionApiService?: ExecutionAPIService;
   private maxRetries: number = 3;
   private retryDelayMs: number = 5000;
 
@@ -20,15 +20,16 @@ export class JobQueue {
     private db: DatabaseService,
     private executorServices: Map<string, ExecutorService>,
     proofApiConfig: RelayerConfig['proofApi'],
-    chainConfigs: Record<string, { chainId: number }>
+    chainConfigs: Record<string, { chainId: number }>,
+    executionApiService?: ExecutionAPIService
   ) {
-    this.proofService = new ProofService(proofApiConfig, chainConfigs);
+    this.executionApiService = executionApiService;
     this.registerProcessors();
     this.loadPendingJobs();
   }
 
   private registerProcessors() {
-    this.processors.set('pending', this.processProofRequest.bind(this));
+    this.processors.set('pending', this.processPendingJob.bind(this));
     this.processors.set('proof_ready', this.processExecution.bind(this));
     this.processors.set('failed', this.processRetry.bind(this));
   }
@@ -133,85 +134,63 @@ export class JobQueue {
     }
   }
 
+  private async processPendingJob(job: Job) {
+    if (job.proof_required && this.executionApiService) {
+      // New flow: use the execution API service
+      await this.processWithExecutionAPI(job);
+    } else {
+      // Old flow: separate proof and execution
+      await this.processProofRequest(job);
+    }
+  }
+
+  private async processWithExecutionAPI(job: Job) {
+    if (!this.executionApiService) {
+      throw new Error("ExecutionAPIService is not initialized");
+    }
+
+    logger.info(`Processing job ${job.id} with Execution API`, {
+      mapping: job.mapping_name,
+      sourceTx: job.source_tx_hash
+    });
+
+    this.db.updateJobStatus(job.id!, 'executing');
+
+    const txHash = await this.executionApiService.requestExecution(job);
+
+    this.db.updateJobStatus(job.id!, 'completed', {
+      dest_tx_hash: txHash,
+      // We can clear the proof data as it's no longer needed
+      proof_data: null 
+    });
+
+    logger.info(`Job ${job.id} completed via Execution API: ${job.mapping_name}`, { destTxHash: txHash });
+
+    metrics.increment(`jobs_completed_${job.dest_chain}`);
+    metrics.increment(`jobs_completed_mapping_${job.mapping_name || 'unknown'}`);
+    metrics.increment('jobs_completed_via_execution_api');
+  }
+
   private async processProofRequest(job: Job) {
-    if (!job.proof_required) {
-      logger.debug(`Job ${job.id} doesn't require proof, moving to execution`, {
-        mapping: job.mapping_name
-      });
-      this.db.updateJobStatus(job.id!, 'proof_ready');
-      this.queue.push({ ...job, status: 'proof_ready' });
-      return;
-    }
-
-    logger.info(`Requesting proof for job ${job.id}`, {
-      txHash: job.source_tx_hash,
-      chain: job.source_chain
-    });
-
-    this.db.updateJobStatus(job.id!, 'proof_requested');
-
-    const eventData = JSON.parse(job.event_data);
-    
-    // Get the transaction receipt to find the global log index
-    let globalLogIndex = eventData.index || 0;
-    try {
-      const executorService = this.executorServices.get(job.source_chain);
-      if (executorService) {
-        // Access the provider to get transaction receipt
-        const provider = (executorService as any).provider;
-        if (provider) {
-          const receipt = await provider.getTransactionReceipt(job.source_tx_hash);
-          if (receipt && receipt.logs && receipt.logs.length > 0) {
-            // Find the log that matches our event by transaction index and log position
-            const targetLogIndex = eventData.index || 0;
-            if (targetLogIndex < receipt.logs.length) {
-              // The logIndex from the receipt is the global log index
-              globalLogIndex = receipt.logs[targetLogIndex].index;
-              logger.debug(`Found global log index from receipt`, {
-                jobId: job.id,
-                txHash: job.source_tx_hash,
-                eventIndex: eventData.index,
-                globalLogIndex,
-                totalLogs: receipt.logs.length
-              });
-            }
-          }
+    // This path should now only be for jobs that do not require proof.
+    if (job.proof_required) {
+        logger.warn(`Job ${job.id} with proof requirement is incorrectly routed to old proof request flow.`);
+        // To be safe, we can still route it to the new flow if the service is available.
+        if (this.executionApiService) {
+            await this.processWithExecutionAPI(job);
+        } else {
+            // Fallback or error if the new service isn't even available.
+            throw new Error(`ExecutionAPIService is not available for proof-required job ${job.id}`);
         }
-      }
-    } catch (error) {
-      logger.warn(`Could not get transaction receipt for global log index`, {
-        txHash: job.source_tx_hash,
-        error: error instanceof Error ? error.message : String(error)
-      });
-      // Fallback to event.index
-      globalLogIndex = eventData.index || 0;
+        return;
     }
-
-    logger.debug(`Using global log index for Polymer proof request`, {
-      jobId: job.id,
-      globalLogIndex,
-      txHash: job.source_tx_hash,
-      blockNumber: job.source_block_number
+      
+    // Logic for non-proof jobs remains the same.
+    logger.debug(`Job ${job.id} doesn't require proof, moving to execution`, {
+      mapping: job.mapping_name
     });
-
-    const proofResponse = await this.proofService.requestProof({
-      txHash: job.source_tx_hash,
-      chain: job.source_chain,
-      blockNumber: job.source_block_number,
-      eventIndex: globalLogIndex
-    });
-
-    this.db.updateJobStatus(job.id!, 'proof_ready', {
-      proof_data: JSON.stringify(proofResponse)
-    });
-
-    this.queue.push({ 
-      ...job, 
-      status: 'proof_ready',
-      proof_data: JSON.stringify(proofResponse)
-    });
-
-    logger.info(`Proof obtained for job ${job.id}`);
+    this.db.updateJobStatus(job.id!, 'proof_ready');
+    this.queue.push({ ...job, status: 'proof_ready' });
   }
 
   private async processExecution(job: Job) {

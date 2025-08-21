@@ -148,12 +148,13 @@
   },
 
   // ========================================
-  // PROOF API CONFIGURATION  
+  // EXECUTION API CONFIGURATION
   // ========================================
-  // Configure your proof generation service
-  // This generates cryptographic proofs for cross-chain verification
+  // Configure your execution service
+  // This service handles both proof generation and transaction execution in a single step
   "proofApi": {
-    "baseUrl": "https://proof-api.example.com",  // Your proof service endpoint
+    "baseUrl": "https://api.polymer.zone/v1/",  // Your execution service endpoint
+    "apiKey": "${EXECUTION_API_KEY}",             // API Key for the execution service
     "timeout": 30000,                        // Request timeout in milliseconds
     "retryAttempts": 3                       // How many times to retry failed requests
   },

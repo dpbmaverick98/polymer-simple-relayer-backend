@@ -7,7 +7,7 @@ import { JobQueue } from './queue/JobQueue.js';
 import { DestinationResolverService } from './services/DestinationResolver.js';
 import { logger } from './utils/logger.js';
 import { metrics } from './utils/metrics.js';
-import { ProofService } from './services/ProofService.js';
+import { ExecutionAPIService } from './services/ExecutionApiService.js';
 
 class RelayerApp {
   private config: RelayerConfig;
@@ -15,7 +15,7 @@ class RelayerApp {
   private listeners: ChainListener[] = [];
   private executorServices: Map<string, ExecutorService> = new Map();
   private destinationResolver!: DestinationResolverService;
-  private proofService!: ProofService;
+  private executionApiService!: ExecutionAPIService;
   private jobQueue!: JobQueue;
   private metricsInterval?: NodeJS.Timeout;
 
@@ -28,12 +28,13 @@ class RelayerApp {
   private setupServices() {
     this.setupDestinationResolver();
     this.setupExecutorServices();
-    this.setupProofService();
+    this.executionApiService = new ExecutionAPIService(this.config);
     this.jobQueue = new JobQueue(
         this.db, 
         this.executorServices, 
         this.config.proofApi, 
-        this.config.chains
+        this.config.chains,
+        this.executionApiService
     );
     this.setupChainListeners();
   }
@@ -73,11 +74,6 @@ class RelayerApp {
       this.executorServices.set(chainName, executor);
       logger.debug(`Executor service created for ${chainName}`);
     });
-  }
-
-  private setupProofService() {
-    logger.info('Setting up proof service');
-    this.proofService = new ProofService(this.config.proofApi, this.config.chains);
   }
 
   private setupChainListeners() {
